@@ -49,3 +49,7 @@ class CounterSelectionDecisionInput:
     as_of_receipt: str
     events: tuple[dict, ...]
     control: dict
+
+    @property
+    def query_amount(self):
+        return self.demand.amount

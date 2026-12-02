@@ -23,5 +23,7 @@
   "citations": false,
   "collective_amount": false,
   "service_seconds": 360,
-  "measurement_tolerance": 3
+  "measurement_tolerance": 3,
+  "ticket_hold_ttl": 1800,
+  "hold_close_guard_seconds": 60
 }

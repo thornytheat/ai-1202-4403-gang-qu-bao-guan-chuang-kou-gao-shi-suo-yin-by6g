@@ -39,3 +39,16 @@ docker compose down
 ```
 
 使用 `POST /api/notice` 提交查询，`GET /api/notice/receipt?request_id=…` 回读判断，`POST /api/notice/feedback` 记反馈。变更接口需要 `SEARCH_OPERATOR_KEY`。通过 `SEARCH_READER_KEYS` 配置可读取授权条目的身份。两项均由环境注入。查询与管理的字段字典见 [接口与运行数据](docs/SPEC.md)。
+
+## 票额台账
+
+实时查询足额放行即硬锁票数，同请求号重试不重复扣票；窗口余票按目录容量扣除在途 `held` 与到台 `arrived` 占票，多票单证须在同一窗口整体容纳，余量不足或按票数累算后赶不上关台截点即拒绝，不拆台、不乐观放行。仅撤号或超时弃号释放票额。
+
+```sh
+python3 -m quaybulletin tickets holds --request-id first-look
+python3 -m quaybulletin tickets arrive arrive.json
+python3 -m quaybulletin tickets withdraw withdraw.json
+python3 -m quaybulletin tickets rule rule.json
+```
+
+HTTP 入口为 `POST /api/tickets/arrive`、`POST /api/tickets/withdraw`、`POST /api/tickets/rule` 与 `GET /api/tickets/holds?request_id=…`。在途抢号由告示入口经 `rule` 按现场办理条件 `retain`/`release` 裁定，回执回显 `basis`/`detail` 注明依据。

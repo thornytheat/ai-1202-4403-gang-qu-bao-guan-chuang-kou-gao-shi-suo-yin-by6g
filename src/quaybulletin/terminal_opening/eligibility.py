@@ -65,6 +65,6 @@ def domain_reason(counter, service_desk_demand, settings):
         return 'no_opening_signoff'
     if service_desk_demand.clearance_grade is not None and counter.clearance_grade < service_desk_demand.clearance_grade:
         return 'insufficient_declaration_level'
-    if counter.available_tickets < service_desk_demand.amount:
-        return 'insufficient_tickets_remaining'
+    # Remaining-ticket sufficiency is enforced against the live hard-hold ledger during
+    # selection, not the static catalog capacity, so held seats are never re-dispatched.
     return None

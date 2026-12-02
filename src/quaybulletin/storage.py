@@ -84,6 +84,14 @@ CREATE TABLE IF NOT EXISTS actions (
     PRIMARY KEY(principal, action_id)
 );
 CREATE INDEX IF NOT EXISTS actions_item ON actions(item_id, kind, happened);
+CREATE TABLE IF NOT EXISTS ticket_holds (
+    principal TEXT NOT NULL, request_id TEXT NOT NULL, desk_code TEXT NOT NULL,
+    quantity INTEGER NOT NULL, status TEXT NOT NULL, held_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL, arrived_at INTEGER, released_at INTEGER,
+    release_reason TEXT, digest TEXT NOT NULL,
+    PRIMARY KEY(principal, request_id, desk_code)
+);
+CREATE INDEX IF NOT EXISTS ticket_holds_live ON ticket_holds(desk_code, status, expires_at);
 '''
 
 
@@ -191,3 +199,49 @@ class NoticeJournal:
         dispatch_form = {'actor':broker_principal,'action':action_id,'request':request_id,'item':item_id,
                     'kind':kind,'at':happened,'body':encoded(extra)}
         self.sql.execute('INSERT INTO actions VALUES (:actor,:action,:request,:item,:kind,:at,:body)',dispatch_form)
+
+    def holds_for_request(self, broker_principal, request_id):
+        rows = self.sql.execute('SELECT * FROM ticket_holds WHERE principal=? AND request_id=? ORDER BY desk_code',
+                                (broker_principal, request_id)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def hold(self, broker_principal, request_id, desk_code):
+        row = self.sql.execute('SELECT * FROM ticket_holds WHERE principal=? AND request_id=? AND desk_code=?',
+                               (broker_principal, request_id, desk_code)).fetchone()
+        return dict(row) if row is not None else None
+
+    def insert_hold(self, broker_principal, request_id, desk_code, quantity, held_at, expires_at, digest):
+        # The primary key makes the same request_id a no-op retry instead of a second deduction.
+        self.sql.execute('''INSERT OR IGNORE INTO ticket_holds
+            (principal,request_id,desk_code,quantity,status,held_at,expires_at,arrived_at,released_at,release_reason,digest)
+            VALUES (?,?,?,?,'held',?,?,NULL,NULL,NULL,?)''',
+            (broker_principal, request_id, desk_code, whole(quantity, 'quantity', 1), held_at, expires_at, digest))
+        return self.hold(broker_principal, request_id, desk_code)
+
+    def live_hold_sum(self, desk_code, now):
+        row = self.sql.execute('''SELECT COALESCE(SUM(quantity),0) AS taken FROM ticket_holds
+            WHERE desk_code=? AND status IN ('held','arrived')''', (desk_code,)).fetchone()
+        return row['taken']
+
+    def expired_holds(self, now):
+        rows = self.sql.execute('''SELECT * FROM ticket_holds WHERE status='held' AND expires_at<=?
+                                   ORDER BY principal,request_id,desk_code''', (now,)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def mark_timeout(self, now):
+        cur = self.sql.execute('''UPDATE ticket_holds SET status='timeout', released_at=?, release_reason='timeout'
+                                  WHERE status='held' AND expires_at<=?''', (now, now))
+        return cur.rowcount
+
+    def arrive_hold(self, broker_principal, request_id, desk_code, now):
+        self.sql.execute('''UPDATE ticket_holds SET status='arrived', arrived_at=?
+                            WHERE principal=? AND request_id=? AND desk_code=? AND status='held' ''',
+                         (now, broker_principal, request_id, desk_code))
+        return self.hold(broker_principal, request_id, desk_code)
+
+    def release_hold(self, broker_principal, request_id, desk_code, now, reason):
+        # Only withdrawal (or a timeout sweep) ever returns capacity to the dispatchable pool.
+        self.sql.execute('''UPDATE ticket_holds SET status=?, released_at=?, release_reason=?
+                            WHERE principal=? AND request_id=? AND desk_code=? AND status IN ('held','arrived')''',
+                         (reason, now, reason, broker_principal, request_id, desk_code))
+        return self.hold(broker_principal, request_id, desk_code)

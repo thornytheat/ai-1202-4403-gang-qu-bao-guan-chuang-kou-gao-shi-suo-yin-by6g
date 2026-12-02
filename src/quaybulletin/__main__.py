@@ -37,6 +37,11 @@ def parser():
     feedback = commands.add_parser('feedback', help='record an action about a presented result')
     feedback.add_argument('input', type=Path)
     feedback.add_argument('--actor', default='reader')
+    tickets = commands.add_parser('tickets', help='manage hard ticket holds (arrive|withdraw|rule|holds)')
+    tickets.add_argument('action', choices=('arrive', 'withdraw', 'rule', 'holds'))
+    tickets.add_argument('input', type=Path, nargs='?')
+    tickets.add_argument('--request-id')
+    tickets.add_argument('--actor', default='reader')
     upload = commands.add_parser('load', help='apply a versioned operational document')
     upload.add_argument('operation', choices=('stage', 'publish', 'restore', 'lexicon', 'restrictions', 'observations'))
     upload.add_argument('input', type=Path)
@@ -79,6 +84,13 @@ def command(args):
         return
     if args.command == 'receipt':
         return engine.receipt(args.actor,args.request_id)
+    if args.command == 'tickets':
+        if args.action == 'holds':
+            return engine.ticket_holds(args.actor, args.request_id)
+        body = document(args.input)
+        handler = {'arrive': engine.ticket_arrival, 'withdraw': engine.ticket_withdrawal,
+                   'rule': engine.ticket_ruling}
+        return handler[args.action](args.actor, body)
     payload = document(args.input) if args.input else {'request_id':args.request_id,'text':args.text}
     if args.command == 'load':
         return engine.manage(args.operation,payload)

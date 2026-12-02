@@ -11,6 +11,7 @@ from .queue_estimates.service import QueueEstimatesObservations, freshness, sele
 from .counter_selection.service import CounterSelectionDeskDecision
 from .counter_advice.contracts import CounterAdviceBinding
 from .counter_advice.service import CounterAdviceReceipts
+from .ticket_quota.service import TicketQuotaLedger
 
 
 
@@ -26,6 +27,7 @@ class NoticeDesk:
         self.features = QueueEstimatesObservations(settings)
         self.decider = CounterSelectionDeskDecision(settings)
         self.receipts = CounterAdviceReceipts(settings)
+        self.tickets = TicketQuotaLedger(settings)
         self.experiments = None
         self.commands = {'stage': self.catalog.stage, 'publish': self.catalog.publish, 'restore': self.catalog.restore,
                          'lexicon': self.rewrite.update, 'restrictions': self.policies.update,
@@ -97,6 +99,8 @@ class NoticeDesk:
 
     def execute(self, journal, broker, form, received, live, fingerprint_):
         expected = form['at']
+        # Timeout forfeitures return seats before capacity is read for a live dispatch.
+        timed_out = self.tickets.sweep_timeouts(journal, received) if expected == received else ()
         parties = TerminalOpeningDemand.read(form,broker)
         past = ()
         source = form.get('from_request')
@@ -115,16 +119,34 @@ class NoticeDesk:
         possible = tuple(index[hit.desk_code] for hit in discovered.matches)
         epoch, slip_features = self.features.at(journal,possible,expected)
         versions = paths | {'observations':epoch}
-        report = self.decide_live(journal, parties, form, live, versions, received, parameters, discovered, possible, slip_features)
+        remaining_by_desk = ({entry.desk_code: self.tickets.remaining(journal, entry, received)
+                              for entry in possible} if expected == received else None)
+        report = self.decide_live(journal, parties, form, live, versions, received, parameters, discovered,
+                                  possible, slip_features, remaining_by_desk)
+        if report.status in ('all_desks_close_before_completion', 'insufficient_tickets_remaining'):
+            # Never optimistically release a dossier that cannot be fully seated and
+            # finished before closing; no hold is created and no ticket is deducted.
+            code = 'all_desks_close_before_completion' if report.status == 'all_desks_close_before_completion' \
+                else 'insufficient_tickets_remaining'
+            raise Problem(code, report.status, 422)
+        # A live dispatch hard-locks the seats; the same request_id retry is served from
+        # the cached receipt above and can never deduct a second time.
+        holds = self.tickets.reserve(journal, broker, form['request_id'], report.lines, expected, received, fingerprint_)
+        if holds:
+            report.details['ticket_holds'] = [hold.describe() for hold in holds]
+            report.details['remaining_tickets'] = {
+                entry.desk_code: self.tickets.remaining(journal, entry, received) for entry in possible}
+        if timed_out:
+            report.details['timeout_releases'] = [hold.describe() for hold in timed_out]
         chain = CounterAdviceBinding(versions,live,discovered.context_key)
         return self.receipts.write(journal,broker,form,fingerprint_,parameters,discovered,accepted,report,chain)
 
-    def decide_live(self, terminal_book_transaction, service_desk_demand, service_desk, live, revisions, now, words, recall, counter_entries, values):
+    def decide_live(self, terminal_book_transaction, service_desk_demand, service_desk, live, revisions, now, words, recall, counter_entries, values, remaining_by_desk=None):
         when = service_desk['at']
         advisory_events = self.receipts.history(terminal_book_transaction, service_desk_demand.actor, service_desk['subject'], when)
         trial = self.experiments
         control = trial.assignment(terminal_book_transaction, service_desk, service_desk_demand, when, now) if trial else None
-        picked = self.decider.choose(counter_entries,recall.matches,values,words,service_desk_demand,service_desk,when,advisory_events,control)
+        picked = self.decider.choose(counter_entries,recall.matches,values,words,service_desk_demand,service_desk,when,advisory_events,control,remaining_by_desk)
         if trial and picked.lines:
             revisions['experiments'] = live['experiments']
             trial.log_display(terminal_book_transaction,control,picked.details['routing'],now)
@@ -143,3 +165,52 @@ class NoticeDesk:
             now = self.clock()
             return self.receipts.feedback(terminal_book_transaction, broker, dispatch_form, now, self._live(terminal_book_transaction, now),
                                           lambda declaration_result: self.receipts.recheck(terminal_book_transaction, declaration_result, broker, now, self.catalog, self.policies))
+
+    def _catalog_entry(self, journal, desk_code, now):
+        _, entries = self.catalog.at(journal, now)
+        for entry in entries:
+            if entry.desk_code == desk_code:
+                return entry
+        raise Problem('unknown_desk', desk_code, 404)
+
+    def _annotate_remaining(self, journal, receipt, now):
+        if 'identifier' in receipt:
+            entry = self._catalog_entry(journal, receipt['identifier'], now)
+            receipt['remaining'] = self.tickets.remaining(journal, entry, now)
+        return receipt
+
+    def ticket_arrival(self, broker, dispatch_form):
+        broker = key(broker, 'actor')
+        with self.ledger.transaction(writing=True) as journal:
+            now = self.clock()
+            self.tickets.sweep_timeouts(journal, now)
+            receipt = self.tickets.arrive(journal, broker, dispatch_form, now)
+            return self._annotate_remaining(journal, receipt, now)
+
+    def ticket_withdrawal(self, broker, dispatch_form):
+        broker = key(broker, 'actor')
+        with self.ledger.transaction(writing=True) as journal:
+            now = self.clock()
+            receipt = self.tickets.withdraw(journal, broker, dispatch_form, now)
+            return self._annotate_remaining(journal, receipt, now)
+
+    def ticket_ruling(self, broker, dispatch_form):
+        broker = key(broker, 'actor')
+        with self.ledger.transaction(writing=True) as journal:
+            now = self.clock()
+            receipt = self.tickets.rule(journal, broker, dispatch_form, now)
+            return self._annotate_remaining(journal, receipt, now)
+
+    def ticket_holds(self, broker, request_id):
+        broker = key(broker, 'actor')
+        with self.ledger.transaction(writing=True) as journal:
+            now = self.clock()
+            self.tickets.sweep_timeouts(journal, now)
+            holds = self.tickets.holds_view(journal, broker, key(request_id, 'request_id'))
+            view = [hold.describe() for hold in holds]
+            for item in view:
+                entry = self._catalog_entry(journal, item['identifier'], now)
+                item['remaining'] = self.tickets.remaining(journal, entry, now)
+                # Surface the cutoff so the bulletin entry can rule on on-site conditions.
+                item['closes_at'] = entry.closes_at
+            return {'request_id': request_id, 'holds': view, 'read_at': now}

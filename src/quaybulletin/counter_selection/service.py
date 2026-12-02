@@ -9,7 +9,7 @@ class CounterSelectionDeskDecision:
     def __init__(self, settings):
         self.settings = settings
 
-    def choose(self, counter_entries, counter_hits, slip_signals, inquiry, service_desk_demand, service_desk, at, advisory_events, control=None):
+    def choose(self, counter_entries, counter_hits, slip_signals, inquiry, service_desk_demand, service_desk, at, advisory_events, control=None, remaining_by_desk=None):
         by_identifier = {counter.desk_code: counter for counter in counter_entries}
         counter_candidates = []
         for match in counter_hits:
@@ -20,27 +20,33 @@ class CounterSelectionDeskDecision:
             counter_candidates.append(CounterSelectionCandidate(item, match, slip_feature))
         environment = CounterSelectionDecisionInput(inquiry, service_desk_demand, at, service_desk['limit'], service_desk['subject'],
                                     service_desk['request_id'], tuple(advisory_events), control or {})
-        dispatch_selection = plan(tuple(counter_candidates), environment, self.settings)
-        self.validate(dispatch_selection, by_identifier, environment)
+        dispatch_selection = plan(tuple(counter_candidates), environment, self.settings, remaining_by_desk)
+        self.validate(dispatch_selection, by_identifier, environment, remaining_by_desk)
         dispatch_selection.details['allocation_notes'] = explain(dispatch_selection, counter_candidates, environment)
         return dispatch_selection
 
-    def validate(self, plan_result, indexed, service_desk):
+    def validate(self, plan_result, indexed, service_desk, remaining_by_desk=None):
         accepted = set()
         if len(plan_result.lines) > service_desk.limit:
             raise Problem('invalid_selection_count','exceeds publication window',409)
+        seats = remaining_by_desk or {}
         total = 0
         for proposal in plan_result.lines:
             counter_ref = proposal.candidate.desk_code
             counter = indexed[counter_ref]
             if counter_ref in accepted:
                 raise Problem('invalid_selection_count','duplicate proposal',409)
-            if not isfinite(proposal.candidate.feature.value) or proposal.quantity not in range(1,counter.available_tickets+1):
+            seat_limit = seats.get(counter_ref, counter.available_tickets)
+            if not isfinite(proposal.candidate.feature.value) or proposal.quantity not in range(1, seat_limit + 1):
                 raise Problem('invalid_selection_quantity','proposal outside compatible capacity',409)
             total += proposal.quantity
             accepted.add(counter_ref)
-        if self.settings.get('collective_amount') and total > service_desk.demand.amount:
+        # A multi-ticket dossier is accepted only when the full ticket count is covered
+        # by live remaining capacity; partial fills are reported, never silently passed.
+        if total > service_desk.demand.amount:
             raise Problem('invalid_selection_quantity','over-allocation',409)
+        if plan_result.status == 'counters_open' and total != service_desk.demand.amount:
+            raise Problem('invalid_selection_quantity','under-allocation against requested tickets',409)
         self.verify_evidence(plan_result,indexed)
 
     def verify_evidence(self, plan_result, indexed):

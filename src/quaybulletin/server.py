@@ -40,7 +40,8 @@ class Service(ThreadingHTTPServer):
 
     def routes(self):
         base = ['GET /healthz', 'GET /routes', f'POST {ROOT_ROUTE}', f'GET {ROOT_ROUTE}/receipt?request_id=…',
-                f'POST {ROOT_ROUTE}/feedback', 'GET /api/admin/editions']
+                f'POST {ROOT_ROUTE}/feedback', 'POST /api/tickets/arrive', 'POST /api/tickets/withdraw',
+                'POST /api/tickets/rule', 'GET /api/tickets/holds?request_id=…', 'GET /api/admin/editions']
         return base + [f'POST /api/admin/{name}' for name in self.desk.commands]
 
 
@@ -97,6 +98,12 @@ class JSONHandler(BaseHTTPRequestHandler):
                 raise Problem('invalid_request_id','expected exactly one receipt id',400)
             return desk.receipt(reader(),ids[0])
 
+        def holds_lookup():
+            ids = parse_qs(path.query,keep_blank_values=True,max_num_fields=8).get('request_id',[])
+            if len(ids) != 1:
+                raise Problem('invalid_request_id','expected exactly one receipt id',400)
+            return desk.ticket_holds(reader(),ids[0])
+
         def administer():
             self.server.principal(authorization,operator=True)
             operation = path.path.rsplit('/',1)[-1]
@@ -110,7 +117,11 @@ class JSONHandler(BaseHTTPRequestHandler):
                     ('GET', '/routes'): lambda: {'routes': self.server.routes()},
                     ('POST', ROOT_ROUTE): lambda: desk.search(self.payload(),reader()),
                     ('GET', ROOT_ROUTE+'/receipt'):lookup,
-                    ('POST', ROOT_ROUTE+'/feedback'):lambda: desk.feedback(reader(),self.payload())}
+                    ('POST', ROOT_ROUTE+'/feedback'):lambda: desk.feedback(reader(),self.payload()),
+                    ('POST', '/api/tickets/arrive'): lambda: desk.ticket_arrival(reader(), self.payload()),
+                    ('POST', '/api/tickets/withdraw'): lambda: desk.ticket_withdrawal(reader(), self.payload()),
+                    ('POST', '/api/tickets/rule'): lambda: desk.ticket_ruling(reader(), self.payload()),
+                    ('GET', '/api/tickets/holds'): holds_lookup}
         handler = handlers.get((self.command,path.path))
         if handler is not None:
             return handler()

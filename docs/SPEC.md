@@ -21,3 +21,18 @@
 ## 签发与反馈
 
 `customs_desks` 是最终列表，`selection` 是给港区报关经办员的业务摘要。`rejected` 给出过滤原因汇总，未授权条目不参与候选统计。`binding` 记录目录、词典、限制和观测版本。上游换版后旧回执返回 `edition_changed`，客户端以新请求编号重新查询。反馈字段为 `request_id, action_id, kind, item_id, note`，同一 `action_id` 可安全重试。
+
+## 票额台账与多票耗时
+
+实时（请求时刻等于当前时钟）查询一旦足额放行即对所选窗口**硬锁**对应票数，锁记录按 `(principal, request_id, desk_code)` 唯一。同 `request_id` 的完全相同重试读取已签发回执，不产生第二次扣票；并发重试在 `BEGIN IMMEDIATE` 事务与唯一约束下只落一条占票。历史回溯（`at` 早于当前时钟）只做只读检索，不占票。
+
+窗口余票 = 目录 `capacity` − 所有有效占票（在途 `held` 与已到台 `arrived` 均占用）。一份多票单证必须在**同一窗口**整体容纳，按整份票数核验余票；任何窗口余量不足即返回 `insufficient_tickets_remaining`，不拆台凑数、不创建占票。
+
+完工时刻按票数累算：`at + round(queue_minutes × 60) + service_seconds × 票数`，逐窗口与半开区间 `closes` 比较；多票无法在关台前办完返回 `all_desks_close_before_completion`，不以固定单票时长乐观放行。
+
+票额仅在两类情况下回流可派：撤号（`withdrawn`）或超时弃号（`timeout`）。在途占票超过 `ticket_hold_ttl` 秒未到台，由下一次实时查询前的扫描标记为 `timeout` 并释放；已 `arrived` 的票不受在途超时扫描影响。
+
+- `POST /api/tickets/arrive`：到台签收，`held → arrived`，仍占余票。字段 `request_id, desk_code, quantity?`，`quantity` 给定时须与占票一致。
+- `POST /api/tickets/withdraw`：撤号释放，票额回流，回执带释放后 `remaining`。
+- `POST /api/tickets/rule`：告示入口对在途抢号按现场办理条件裁定占位口径。字段 `request_id, desk_code, decision(retain|release), basis, detail`。`retain` 保留硬锁；`release` 以 `timeout` 类弃号释放末班余量。回执回显 `basis`/`detail` 注明选择依据。仅 `held` 可裁定，重复裁定返回 `hold_not_in_transit`。
+- `GET /api/tickets/holds?request_id=…`：回读该请求的占票状态、各窗口实时 `remaining` 与 `closes_at`。
