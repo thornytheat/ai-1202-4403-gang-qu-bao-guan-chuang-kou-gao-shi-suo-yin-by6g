@@ -1,0 +1,185 @@
+{
+  "catalog": {
+    "draft": "morning-register",
+    "expected_generation": 0,
+    "changes": [
+      {
+        "operation": "upsert",
+        "sequence": 1,
+        "identifier": "notice-north",
+        "title": "夜间窗口单证 A 柜",
+        "detail": "靠港值台人员凭进场记录受理夜间窗口的纸质单证。",
+        "source": "登记点1",
+        "district": "北区",
+        "category": "单证类别甲",
+        "partner": "compatible-primer",
+        "tags": [
+          "夜间窗口",
+          "码头报关"
+        ],
+        "audience": [
+          "public"
+        ],
+        "opens": 1780000000,
+        "closes": 2051193600,
+        "capacity": 5,
+        "desk_grade": 3.0,
+        "fallback": 24,
+        "quality": 0.92,
+        "flags": []
+      },
+      {
+        "operation": "upsert",
+        "sequence": 1,
+        "identifier": "notice-central",
+        "title": "夜间窗口散货 B 台",
+        "detail": "夜间窗口散货凭单可以先领号后补交附件。",
+        "source": "登记点2",
+        "district": "中区",
+        "category": "单证类别乙",
+        "partner": "compatible-primer",
+        "tags": [
+          "夜间窗口",
+          "码头报关"
+        ],
+        "audience": [
+          "public"
+        ],
+        "opens": 1780000012,
+        "closes": 2051193660,
+        "capacity": 7,
+        "desk_grade": 3.0,
+        "fallback": 24,
+        "quality": 0.83,
+        "flags": []
+      },
+      {
+        "operation": "upsert",
+        "sequence": 1,
+        "identifier": "notice-west",
+        "title": "夜间窗口候补 C 台",
+        "detail": "夜间窗口候补席按临时换班通知开台。",
+        "source": "登记点3",
+        "district": "北区",
+        "category": "单证类别甲",
+        "partner": "specialty-layer",
+        "tags": [
+          "夜间窗口",
+          "码头报关"
+        ],
+        "audience": [
+          "public"
+        ],
+        "opens": 1780000024,
+        "closes": 2051193720,
+        "capacity": 5,
+        "desk_grade": 3.0,
+        "fallback": 24,
+        "quality": 0.76,
+        "flags": []
+      },
+      {
+        "operation": "upsert",
+        "sequence": 1,
+        "identifier": "notice-training",
+        "title": "夜间窗口停用柜",
+        "detail": "值台人员尚未完成开台签收手续。",
+        "source": "登记点4",
+        "district": "东区",
+        "category": "单证类别丙",
+        "partner": "specialty-layer",
+        "tags": [
+          "夜间窗口",
+          "码头报关"
+        ],
+        "audience": [
+          "public"
+        ],
+        "opens": 1780000036,
+        "closes": 2051193780,
+        "capacity": 2,
+        "desk_grade": 3.0,
+        "fallback": 24,
+        "quality": 0.42,
+        "flags": [
+          "counter_not_opened"
+        ]
+      }
+    ]
+  },
+  "publication": {
+    "draft": "morning-register",
+    "effective_at": 1780000000
+  },
+  "lexicon": {
+    "expected_generation": 0,
+    "effective_at": 1780000000,
+    "entries": [
+      {
+        "source": "夜班报关",
+        "target": "夜间窗口",
+        "priority": 20
+      }
+    ]
+  },
+  "policy": {
+    "expected_generation": 0,
+    "effective_at": 1780000000,
+    "rules": []
+  },
+  "observations": {
+    "expected_generation": 0,
+    "effective_at": 1780000000,
+    "rows": [
+      {
+        "identifier": "notice-north",
+        "field": "queue_minutes",
+        "sampled": 1780000240,
+        "received": 1780000265,
+        "schema": 2,
+        "unit": "min",
+        "value": 13.0,
+        "origin": "registered"
+      },
+      {
+        "identifier": "notice-central",
+        "field": "queue_minutes",
+        "sampled": 1780000240,
+        "received": 1780000265,
+        "schema": 1,
+        "unit": "s",
+        "value": 1080.0,
+        "origin": "registered"
+      },
+      {
+        "identifier": "notice-west",
+        "field": "queue_minutes",
+        "sampled": 1780000240,
+        "received": 1780000265,
+        "schema": 2,
+        "unit": "min",
+        "value": 14.0,
+        "origin": "registered"
+      },
+      {
+        "identifier": "notice-training",
+        "field": "queue_minutes",
+        "sampled": 1780000240,
+        "received": 1780000265,
+        "schema": 2,
+        "unit": "min",
+        "value": 1.0,
+        "origin": "registered"
+      }
+    ]
+  },
+  "query": {
+    "request_id": "first-look",
+    "subject": "sample-reader",
+    "text": "夜班报关",
+    "at": 1780000400,
+    "amount": 1,
+    "desk_grade": 3.0,
+    "limit": 4
+  }
+}
